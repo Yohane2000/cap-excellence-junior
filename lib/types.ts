@@ -1,0 +1,16 @@
+export const COUNTRIES=["Sénégal","Gabon"] as const;
+export const LEVELS=["CP","CE1","CE2","CM1","CM2","6e","5e","4e","3e"] as const;
+export const ROLES=["student","parent","teacher","admin"] as const;
+export type Country=typeof COUNTRIES[number];
+export type Level=typeof LEVELS[number];
+export type Role=typeof ROLES[number];
+export type Profile={name:string;country:Country;level:Level;role:Role;onboarded:boolean;createdAt?:unknown};
+export type Subject={id:string;name:string;icon:string;color:string;tint:string;demoProgress:number};
+export type Question={prompt:string;choices:string[];answer:number;explanation:string};
+export type Lesson={id:string;subjectId:string;country:Country;level:Level;title:string;body:string;example:string;takeaway:string;questions:Question[];published:boolean;authorUid:string};
+export type Attempt={id:string;lessonId:string;subjectId:string;title:string;score:number;correct:number;total:number;mode:"Quiz"|"Exercice"|"Évaluation";createdAt?:unknown};
+export type Booking={id:string;studentUid:string;subjectId:string;slot:string;status:"pending"|"confirmed"|"cancelled";teacherUid:string;createdAt?:unknown};
+export type ParentLink={id:string;parentUid:string;studentUid:string;childName:string};
+export type LearningState={completed:string[];attempts:Attempt[];tasks:boolean[];bookings:Booking[]};
+export const defaultProfile:Profile={name:"Marie",country:"Sénégal",level:"3e",role:"student",onboarded:true};
+export const emptyLearning:LearningState={completed:[],attempts:[],tasks:[false,false],bookings:[]};

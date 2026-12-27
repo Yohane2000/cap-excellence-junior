@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function own(uid) { return signed() && request.auth.uid == uid; }
+    function hasProfile() { return signed() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function role() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role; }
+    function admin() { return hasProfile() && role() == 'admin'; }
+    function teacher() { return hasProfile() && role() == 'teacher'; }
+    function student() { return hasProfile() && role() == 'student'; }
+    function linked(uid) { return hasProfile() && role() == 'parent' && exists(/databases/$(database)/documents/parentLinks/$(request.auth.uid + "_" + uid)); }
+    function validProfile(d) {
+      return d.keys().hasOnly(['name','country','level','role','onboarded','createdAt'])
+        && d.keys().hasAll(['name','country','level','role','onboarded','createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+        && d.country in ['Sénégal','Gabon'] && d.level in ['CP','CE1','CE2','CM1','CM2','6e','5e','4e','3e']
+        && d.role in ['student','parent','teacher','admin'] && d.onboarded is bool && d.createdAt is timestamp;
+    }
+    match /users/{uid} {
+      allow get: if own(uid) || admin();
+      allow list: if admin();
+      allow create: if own(uid) && validProfile(request.resource.data) && request.resource.data.role == 'student' && request.resource.data.createdAt == request.time;
+      allow update: if validProfile(request.resource.data) && ((own(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','country','level','onboarded'])) ||
+        (admin() && request.auth.uid != uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])));
+      allow delete: if false;
+      match /learning/{state} {
+        allow read: if own(uid) || linked(uid) || admin();
+        allow create, update: if own(uid) && student() && state == 'state'
+          && request.resource.data.keys().hasOnly(['completed','tasks','updatedAt'])
+          && request.resource.data.keys().hasAll(['completed','tasks','updatedAt'])
+          && request.resource.data.completed is list && request.resource.data.completed.size() <= 1000
+          && request.resource.data.tasks is list && request.resource.data.tasks.size() == 2
+          && request.resource.data.tasks[0] is bool && request.resource.data.tasks[1] is bool
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+      match /attempts/{attempt} {
+        allow read: if own(uid) || linked(uid) || admin();
+        allow create: if own(uid) && student()
+          && request.resource.data.keys().hasOnly(['lessonId','subjectId','title','score','correct','total','mode','createdAt'])
+          && request.resource.data.keys().hasAll(['lessonId','subjectId','title','score','correct','total','mode','createdAt'])
+          && request.resource.data.lessonId is string && request.resource.data.subjectId is string
+          && request.resource.data.title is string && request.resource.data.title.size() <= 180
+          && request.resource.data.score is int && request.resource.data.score >= 0 && request.resource.data.score <= 100
+          && request.resource.data.correct is int && request.resource.data.total is int && request.resource.data.total > 0
+          && request.resource.data.total <= 40 && request.resource.data.correct >= 0 && request.resource.data.correct <= request.resource.data.total
+          && request.resource.data.mode in ['Quiz','Exercice','Évaluation']
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+    function validLesson(d) {
+      return d.keys().hasAll(['authorUid','subjectId','country','level','title','body','example','takeaway','questions','published'])
+        && d.keys().hasOnly(['authorUid','subjectId','country','level','title','body','example','takeaway','questions','published'])
+        && d.authorUid is string && d.subjectId in ['math','french','english','svt','physics','history','civic']
+        && d.country in ['Sénégal','Gabon'] && d.level in ['CP','CE1','CE2','CM1','CM2','6e','5e','4e','3e']
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 180
+        && d.body is string && d.body.size() <= 30000 && d.example is string && d.example.size() <= 10000
+        && d.takeaway is string && d.takeaway.size() <= 10000
+        && d.questions is list && d.questions.size() <= 40 && d.published is bool;
+    }
+    match /lessons/{lessonId} {
+      allow read: if hasProfile() && (resource.data.published == true || admin() || (teacher() && resource.data.authorUid == request.auth.uid));
+      allow create: if (teacher() || admin()) && validLesson(request.resource.data) && request.resource.data.authorUid == request.auth.uid;
+      allow update: if (admin() || (teacher() && resource.data.authorUid == request.auth.uid)) && validLesson(request.resource.data)
+        && request.resource.data.authorUid == resource.data.authorUid;
+      allow delete: if false;
+    }
+    match /parentLinks/{linkId} {
+      allow get,list: if admin() || (hasProfile() && role() == 'parent' && resource.data.parentUid == request.auth.uid);
+      allow create: if admin() && request.resource.data.keys().hasAll(['parentUid','studentUid','childName'])
+        && request.resource.data.keys().hasOnly(['parentUid','studentUid','childName'])
+        && request.resource.data.parentUid is string && request.resource.data.studentUid is string
+        && request.resource.data.childName is string && request.resource.data.childName.size() <= 80
+        && linkId == request.resource.data.parentUid + "_" + request.resource.data.studentUid
+        && get(/databases/$(database)/documents/users/$(request.resource.data.parentUid)).data.role == 'parent'
+        && get(/databases/$(database)/documents/users/$(request.resource.data.studentUid)).data.role == 'student';
+      allow update: if false;
+      allow delete: if admin();
+    }
+    match /bookings/{bookingId} {
+      allow read: if admin() || (student() && resource.data.studentUid == request.auth.uid) || (teacher() && resource.data.teacherUid == request.auth.uid);
+      allow create: if student() && request.resource.data.keys().hasAll(['studentUid','subjectId','slot','status','teacherUid','createdAt'])
+        && request.resource.data.keys().hasOnly(['studentUid','subjectId','slot','status','teacherUid','createdAt'])
+        && request.resource.data.studentUid == request.auth.uid && request.resource.data.teacherUid == ''
+        && request.resource.data.subjectId in ['math','french','english','svt','physics','history','civic']
+        && request.resource.data.slot is string && request.resource.data.slot.size() > 0 && request.resource.data.slot.size() <= 100
+        && request.resource.data.status == 'pending' && request.resource.data.createdAt == request.time;
+      allow update: if (admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teacherUid','status'])
+          && request.resource.data.status in ['pending','confirmed','cancelled']
+          && (request.resource.data.teacherUid == '' || get(/databases/$(database)/documents/users/$(request.resource.data.teacherUid)).data.role == 'teacher'))
+        || (student() && resource.data.studentUid == request.auth.uid && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status == 'cancelled');
+      allow delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

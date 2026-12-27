@@ -1,0 +1,15 @@
+import {before,after,test} from "node:test";
+import {readFileSync} from "node:fs";
+import {initializeTestEnvironment,assertSucceeds,assertFails} from "@firebase/rules-unit-testing";
+import {doc,getDoc,setDoc,updateDoc,serverTimestamp,Timestamp} from "firebase/firestore";
+let env;
+const profile=(name,role)=>({name,role,country:"Sénégal",level:"3e",onboarded:true,createdAt:Timestamp.now()});
+before(async()=>{env=await initializeTestEnvironment({projectId:"demo-cap-junior",firestore:{rules:readFileSync("firestore.rules","utf8")}});await env.clearFirestore();await env.withSecurityRulesDisabled(async ctx=>{const db=ctx.firestore();for(const [id,n,r] of [["a","Alice","student"],["b","Benoît","student"],["p","Parent","parent"],["t","Prof","teacher"],["admin","Admin","admin"]])await setDoc(doc(db,"users",id),profile(n,r));await setDoc(doc(db,"users","a","learning","state"),{completed:[],tasks:[false,false],updatedAt:Timestamp.now()});await setDoc(doc(db,"users","b","learning","state"),{completed:[],tasks:[false,false],updatedAt:Timestamp.now()});await setDoc(doc(db,"parentLinks","p_a"),{parentUid:"p",studentUid:"a",childName:"Alice"});});});
+after(async()=>{await env?.cleanup()});
+const dbFor=uid=>env.authenticatedContext(uid).firestore();
+test("Compte étudiant ne peut pas s'attribuer un rôle admin",async()=>{await assertFails(updateDoc(doc(dbFor("a"),"users","a"),{role:"admin"}));await assertSucceeds(updateDoc(doc(dbFor("a"),"users","a"),{name:"Alice A."}));});
+test("Création d'un profil avec rôle admin interdite",async()=>{await assertFails(setDoc(doc(dbFor("new"),"users","new"),{...profile("Nouveau","admin"),createdAt:serverTimestamp()}));});
+test("Progression isolée entre élèves",async()=>{await assertSucceeds(getDoc(doc(dbFor("a"),"users","a","learning","state")));await assertFails(getDoc(doc(dbFor("a"),"users","b","learning","state")));});
+test("Le parent accède uniquement à l'enfant associé",async()=>{await assertSucceeds(getDoc(doc(dbFor("p"),"users","a","learning","state")));await assertFails(getDoc(doc(dbFor("p"),"users","b","learning","state")));await assertFails(setDoc(doc(dbFor("p"),"parentLinks","p_b"),{parentUid:"p",studentUid:"b",childName:"B"}));});
+test("Un enseignant ne peut pas lire librement la progression des élèves",async()=>{await assertFails(getDoc(doc(dbFor("t"),"users","a","learning","state")));});
+test("L'administrateur peut attribuer un rôle sans changer le sien",async()=>{await assertSucceeds(updateDoc(doc(dbFor("admin"),"users","b"),{role:"teacher"}));await assertFails(updateDoc(doc(dbFor("admin"),"users","admin"),{role:"student"}));});
